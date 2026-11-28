@@ -360,6 +360,7 @@ async def patched_ap2_session_setup_remote_control(self: AP2Session) -> None:
     # A 64 bit random seed is part of the data channel encryption salt
     seed = randint(0, 2**64)  # noqa: S311 same as pyatv, not a secret
 
+    stage = "event SETUP"
     try:
         event_resp = await self.rtsp.setup(
             body={
@@ -378,6 +379,7 @@ async def patched_ap2_session_setup_remote_control(self: AP2Session) -> None:
         )
         # The event channel is not used, but it must be set up.
         # Read and write info are swapped: the receiver starts the event connection.
+        stage = "event channel"
         event_transport, _ = await setup_channel(
             EventChannel,
             self.verifier,
@@ -391,6 +393,7 @@ async def patched_ap2_session_setup_remote_control(self: AP2Session) -> None:
         event_done = loop.time()
         _report_progress()
 
+        stage = "RECORD/data SETUP"
         _, data_resp = await asyncio.gather(
             self.rtsp.record(),
             self.rtsp.setup(
@@ -412,6 +415,7 @@ async def patched_ap2_session_setup_remote_control(self: AP2Session) -> None:
         requested = loop.time()
         _report_progress()
 
+        stage = "data channel"
         data_transport, data_channel = await setup_channel(
             DataStreamChannel,
             self.verifier,
@@ -422,7 +426,7 @@ async def patched_ap2_session_setup_remote_control(self: AP2Session) -> None:
             DATASTREAM_INPUT_INFO,
         )
     except Exception as ex:
-        _LOG.warning("AirPlay: remote control setup failed: %r", ex)
+        _LOG.warning("AirPlay: remote control setup failed at %s (peer %s): %r", stage, address, ex)
         raise
     self._channels.append(data_transport)
     self.data_channel = cast("DataStreamChannel", data_channel)

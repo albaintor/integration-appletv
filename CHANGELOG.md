@@ -11,6 +11,18 @@ _Changes in the next release_
 
 ---
 
+## v1.25.0 - 2026-11-28
+### Added
+- Re-pair AirPlay and Companion for an existing Apple TV without resetting its entity identifiers or other settings.
+
+### Fixed
+- Keep the previous credentials until both protocols have paired successfully; clean up aborted sessions and roll back failed configuration writes.
+- Avoid logging credentials in integration configuration logs and identify the failed AirPlay setup stage and remote peer.
+
+### Changed
+- Build self-contained ARM64 packages natively with portable Python 3.14 and PyInstaller, without the Unfolded Circle Docker builder.
+- Verify the ELF architecture, glibc 2.31 baseline and frozen driver imports before publishing; run tests and static checks with Python 3.14.
+
 ## v1.24.0 - 2026-11-17
 ### Fixed
 - Sync discovery of Apple TV 4K (4th generation) and future model identification from upstream 0.26.1.

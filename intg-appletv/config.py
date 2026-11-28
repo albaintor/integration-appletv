@@ -51,7 +51,7 @@ class AtvDevice:
     """Unique identifier of the device."""
     name: str
     """Friendly name of the device."""
-    credentials: list[dict[str, str]]
+    credentials: list[dict[str, str]] = field(repr=False)
     """Credentials for different protocols."""
     address: str | None = field(default=None)
     """Optional IP address of device. Disables IP discovery by identifier."""
@@ -141,7 +141,9 @@ class Devices:
         The device is updated if it already exists in the configuration.
         """
         # duplicate check
-        if not self.update(atv):
+        if self.contains(atv.identifier):
+            self.update(atv)
+        else:
             self._config.append(atv)
             self.store()
             if self._add_handler is not None:
@@ -161,10 +163,12 @@ class Devices:
             if item.identifier == atv.identifier:
                 atv.global_volume = atv.global_volume if atv.global_volume is not None else True
                 self._config[i] = atv
-                stored = self.store()
+                if not self.store():
+                    self._config[i] = item
+                    return False
                 if self._update_handler is not None:
                     self._update_handler(atv)
-                return stored
+                return True
         return False
 
     def remove(self, atv_id: str) -> bool:
@@ -197,12 +201,16 @@ class Devices:
 
         :return: True if the configuration could be saved.
         """
+        temporary = self._cfg_file_path.with_suffix(".tmp")
         try:
-            with self._cfg_file_path.open("w+", encoding="utf-8") as f:
+            with temporary.open("w", encoding="utf-8") as f:
                 json.dump(self._config, f, ensure_ascii=False, cls=_EnhancedJSONEncoder)
+            temporary.replace(self._cfg_file_path)
             return True
         except OSError as err:
             _LOG.error("Cannot write the config file: %s", err)
+            with contextlib.suppress(OSError):
+                temporary.unlink()
 
         return False
 
@@ -227,7 +235,7 @@ class Devices:
                     _LOG.warning("Invalid configuration entry will be ignored: %s", ex)
                     result = ConfigImportResult.WARNINGS
 
-            _LOG.debug("Configuration to import : %s", self._config)
+            _LOG.debug("Importing %d device configurations", len(self._config))
 
             # Now trigger events add/update/removal of devices based on old / updated list
             for device in self._config:
@@ -253,9 +261,7 @@ class Devices:
         # pylint: disable = W0718
         except Exception as ex:  # noqa: BLE001
             result = ConfigImportResult.ERROR
-            _LOG.error(
-                "Cannot import the updated configuration %s, keeping existing configuration : %s", updated_config, ex
-            )
+            _LOG.error("Cannot import updated configuration; keeping existing configuration (%s)", type(ex).__name__)
             try:
                 # Restore current configuration
                 self._config = config_backup

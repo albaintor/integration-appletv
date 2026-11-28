@@ -1,6 +1,6 @@
 [tool.ruff]
 line-length = 120
-target-version = "py311"
+target-version = "py314"
 src = ["intg-appletv", "tests"]
 extend-exclude = ["build", "dist"]
 
@@ -87,7 +87,7 @@ extraPaths = ["intg-appletv"]
 # Standard venv name. Devs with custom venv names must override in their IDE.
 venvPath = "."
 venv = ".venv"
-pythonVersion = "3.11"
+pythonVersion = "3.14"
 typeCheckingMode = "strict"
 reportMissingTypeStubs = false
 useLibraryCodeForTypes = true
