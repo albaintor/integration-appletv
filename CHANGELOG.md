@@ -11,6 +11,12 @@ _Changes in the next release_
 
 ---
 
+## v1.25.1 - 2026-11-28
+### Fixed
+- Suspend the live device connection and prevent automatic reconnects while re-pairing AirPlay and Companion; resume on failure or cancellation.
+- Report the failing pairing stage, exception type and location without logging secrets; detect explicit HAP pairing errors before continuing.
+- Wait for cancellation of an in-flight pyatv connection before returning from disconnect.
+
 ## v1.25.0 - 2026-11-28
 ### Added
 - Re-pair AirPlay and Companion for an existing Apple TV without resetting its entity identifiers or other settings.

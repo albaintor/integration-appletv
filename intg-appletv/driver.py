@@ -60,6 +60,7 @@ asyncio.set_event_loop(_LOOP)
 # Global variables
 api = uc.IntegrationAPI(_LOOP)
 _configured_atvs: dict[str, tv.AppleTv] = {}
+setup_flow.active_devices = _configured_atvs
 _background_tasks: set[asyncio.Task[Any]] = set()
 
 

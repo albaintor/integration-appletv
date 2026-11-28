@@ -36,6 +36,8 @@ def configured_device(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(setup_flow, "_setup_step", setup_flow.SetupSteps.CONFIGURATION_MODE)
     monkeypatch.setattr(setup_flow, "_pairing_apple_tv", None)
     monkeypatch.setattr(setup_flow, "_repairing", False)
+    monkeypatch.setattr(setup_flow, "_suspended_device", None)
+    monkeypatch.setattr(setup_flow, "active_devices", {})
 
     discovered = SimpleNamespace(
         identifier="current-id",
@@ -134,3 +136,37 @@ def test_failed_save_does_not_replace_device(configured_device, monkeypatch: pyt
     assert list(devices.all()) == [original]
     update.assert_not_called()
     assert json.loads(devices.export())[0]["credentials"] == original.credentials
+
+
+@pytest.mark.asyncio
+async def test_repair_pauses_live_device_until_success(configured_device, monkeypatch):
+    devices, original, _, airplay, companion, _ = configured_device
+    active = Mock(suspend_for_pairing=AsyncMock())
+    monkeypatch.setattr(setup_flow, "active_devices", {original.identifier: active})
+    await setup_flow._handle_repair(original.identifier)  # noqa: SLF001
+    active.suspend_for_pairing.assert_awaited_once()
+    await setup_flow.driver_setup_handler(UserDataResponse({"pin_airplay": "1234"}))
+    active.resume_after_pairing.assert_not_called()
+    assert isinstance(
+        await setup_flow.driver_setup_handler(UserDataResponse({"pin_companion": "5678"})), SetupComplete
+    )
+    active.resume_after_pairing.assert_called_once_with(reconnect=False)
+    assert devices.get(original.identifier).credentials[0]["credentials"] == "new-airplay"
+    airplay.close.assert_awaited_once()
+    companion.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_airplay_failure_resumes_live_device(configured_device, monkeypatch):
+    devices, original, update, airplay, _, _ = configured_device
+    active = Mock(suspend_for_pairing=AsyncMock())
+    monkeypatch.setattr(setup_flow, "active_devices", {original.identifier: active})
+    await setup_flow._handle_repair(original.identifier)  # noqa: SLF001
+    airplay.finish.side_effect = RuntimeError("pairing failed")
+    assert isinstance(
+        await setup_flow.driver_setup_handler(UserDataResponse({"pin_airplay": "1234"})), SetupError
+    )
+    active.resume_after_pairing.assert_called_once_with(reconnect=True)
+    assert devices.get(original.identifier) == original
+    update.assert_not_called()
+    airplay.close.assert_awaited_once()

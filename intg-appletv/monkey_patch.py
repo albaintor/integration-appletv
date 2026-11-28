@@ -104,6 +104,16 @@ def patched_airplay_hap_pair_setup_procedure_init(
     self._atv_pub_key = None
 
 
+def _check_pairing_response(response: dict[Any, Any], stage: str) -> None:
+    """Report receiver HAP errors without exposing PINs, proofs or credentials."""
+    if hap_tlv8.TlvValue.Error in response:
+        code = int.from_bytes(response[hap_tlv8.TlvValue.Error], "little")
+        backoff = int.from_bytes(response.get(hap_tlv8.TlvValue.BackOff, b""), "little")
+        _LOG.warning("AirPlay HAP %s rejected: error=%d, backoff=%ds", stage, code, backoff)
+        msg = f"AirPlay HAP {stage} rejected (error {code})"
+        raise exceptions.AuthenticationError(msg)
+
+
 async def patched_airplay_hap_pair_setup_procedure_start_pairing(self: AirPlayHapPairSetupProcedure) -> None:
     """Start the authentication process.
 
@@ -117,6 +127,7 @@ async def patched_airplay_hap_pair_setup_procedure_start_pairing(self: AirPlayHa
     data = {hap_tlv8.TlvValue.Method: b"\x00", hap_tlv8.TlvValue.SeqNo: b"\x01"}
     resp = await self.http.post("/pair-setup", body=hap_tlv8.write_tlv(data), headers=headers)
     pairing_data = _get_pairing_data(resp)
+    _check_pairing_response(pairing_data, "M2")
 
     self._atv_salt = pairing_data[hap_tlv8.TlvValue.Salt]
     self._atv_pub_key = pairing_data[hap_tlv8.TlvValue.PublicKey]
@@ -143,14 +154,18 @@ async def patched_airplay_hap_pair_setup_procedure_finish_pairing(
         hap_tlv8.TlvValue.PublicKey: pub_key,
         hap_tlv8.TlvValue.Proof: proof,
     }
-    await self.http.post("/pair-setup", body=hap_tlv8.write_tlv(data), headers=headers)
+    _LOG.debug("AirPlay HAP sending M3 proof")
+    resp = await self.http.post("/pair-setup", body=hap_tlv8.write_tlv(data), headers=headers)
+    _check_pairing_response(_get_pairing_data(resp), "M4")
 
     data = {
         hap_tlv8.TlvValue.SeqNo: b"\x05",
         hap_tlv8.TlvValue.EncryptedData: self.srp.step3(name=display_name),
     }
+    _LOG.debug("AirPlay HAP sending M5 encrypted pairing data")
     resp = await self.http.post("/pair-setup", body=hap_tlv8.write_tlv(data), headers=headers)
     pairing_data = _get_pairing_data(resp)
+    _check_pairing_response(pairing_data, "M6")
 
     encrypted_data = pairing_data[hap_tlv8.TlvValue.EncryptedData]
     return self.srp.step4(encrypted_data)

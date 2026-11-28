@@ -291,6 +291,7 @@ class AppleTv(interface.AudioListener, interface.DeviceListener):
         self._loop: AbstractEventLoop = loop or asyncio.get_running_loop()
         self.events = AsyncIOEventEmitter(self._loop)
         self._is_enabled: bool = False
+        self._pairing_suspended = False
         """Determine if the ATV connection should be kept alive."""
         self._auth_failed: bool = False
         """Set when connecting fails with an authentication error; stops reconnect attempts until re-paired."""
@@ -684,7 +685,7 @@ class AppleTv(interface.AudioListener, interface.DeviceListener):
             _LOG.error("[%s] Pairing process not initialized", self.log_id)
             return None
 
-        _LOG.debug("[%s] Pairing finished", self.log_id)
+        _LOG.debug("[%s] Finishing pairing", self.log_id)
         res = None
 
         await self._pairing_process.finish()
@@ -700,6 +701,20 @@ class AppleTv(interface.AudioListener, interface.DeviceListener):
         self._pairing_process = None
         return res
 
+    async def suspend_for_pairing(self) -> None:
+        """Stop the live connection and prevent new connections during pairing."""
+        self._pairing_suspended = True
+        enabled = self._is_enabled
+        await self.disconnect()
+        self._is_enabled = enabled
+        _LOG.info("[%s] Live connection suspended for pairing", self.log_id)
+
+    def resume_after_pairing(self, *, reconnect: bool) -> None:
+        """Release the pairing guard; optionally resume the previous connection."""
+        self._pairing_suspended = False
+        if reconnect:
+            self._start_connect_loop()
+
     async def connect(self) -> None:
         """Ensure the device is being supervised/connected (idempotent)."""
         self._is_enabled = True
@@ -707,6 +722,8 @@ class AppleTv(interface.AudioListener, interface.DeviceListener):
         self._start_connect_loop()
 
     def _start_connect_loop(self) -> None:
+        if self._pairing_suspended:
+            return
         if not self._connect_task and self._atv is None and self._is_enabled:
             self.events.emit(EVENTS.CONNECTING, self._device.identifier)
             self._connect_task = asyncio.create_task(self._connect_loop())
@@ -938,6 +955,7 @@ class AppleTv(interface.AudioListener, interface.DeviceListener):
                 await asyncio.wait((connect_task,), timeout=timeout)
         except asyncio.CancelledError:
             self._discard_connect_task(connect_task)
+            await asyncio.gather(connect_task, return_exceptions=True)
             raise
         if not connect_task.done():
             self._discard_connect_task(connect_task)

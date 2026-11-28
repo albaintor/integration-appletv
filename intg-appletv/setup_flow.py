@@ -12,6 +12,7 @@ from enum import IntEnum
 import logging
 import os
 import socket
+import traceback
 from typing import Any
 
 import pyatv
@@ -61,6 +62,8 @@ _discovered_atvs: list[pyatv.interface.BaseConfig] | None = None
 _pairing_apple_tv: tv.AppleTv | None = None
 _reconfigured_device: AtvDevice | None = None
 _repairing: bool = False
+active_devices: dict[str, tv.AppleTv] = {}
+_suspended_device: tv.AppleTv | None = None
 
 
 def setup_data_schema() -> dict[str, Any]:
@@ -101,6 +104,16 @@ def setup_data_schema() -> dict[str, Any]:
     }
 
 
+def _release_suspended_device(*, reconnect: bool) -> None:
+    """Release the active device after temporary pairing has ended."""
+    global _suspended_device
+
+    device = _suspended_device
+    _suspended_device = None
+    if device is not None:
+        device.resume_after_pairing(reconnect=reconnect)
+
+
 async def _discard_pairing() -> None:
     """Close temporary pairing resources without modifying the stored device."""
     global _pairing_apple_tv
@@ -111,8 +124,11 @@ async def _discard_pairing() -> None:
     _pairing_apple_tv = None
     _repairing = False
     _setup_step = SetupSteps.INIT
-    if pairing is not None:
-        await pairing.disconnect()
+    try:
+        if pairing is not None:
+            await pairing.disconnect()
+    finally:
+        _release_suspended_device(reconnect=True)
 
 
 async def driver_setup_handler(msg: SetupDriver) -> SetupAction:
@@ -124,8 +140,20 @@ async def driver_setup_handler(msg: SetupDriver) -> SetupAction:
     except asyncio.CancelledError:
         await _discard_pairing()
         raise
-    except Exception:  # noqa: BLE001
-        _LOG.error("Setup failed during %s", _setup_step.name)
+    except Exception as err:  # noqa: BLE001
+        # Exception messages from protocol libraries may contain PINs or keys.
+        cause = err.__cause__ or err
+        frames = traceback.extract_tb(cause.__traceback__)
+        location = frames[-1] if frames else None
+        _LOG.error(
+            "Setup failed during %s: %s (cause %s at %s:%s in %s)",
+            _setup_step.name,
+            type(err).__name__,
+            type(cause).__name__,
+            os.path.basename(location.filename) if location else "?",
+            location.lineno if location else 0,
+            location.name if location else "?",
+        )
         result = SetupError()
     if isinstance(result, SetupError):
         await _discard_pairing()
@@ -432,6 +460,7 @@ async def _handle_repair(identifier: str) -> RequestUserInput | RequestUserConfi
     """Re-pair an existing Apple TV while preserving its stable entity identifier."""
     global _pairing_apple_tv
     global _repairing
+    global _suspended_device
 
     selected = config.get_devices().get(identifier)
     if selected is None:
@@ -451,6 +480,11 @@ async def _handle_repair(identifier: str) -> RequestUserInput | RequestUserConfi
     if any(atv.get_service(protocol) is None for protocol in protocols):
         _LOG.warning("Both AirPlay and Companion must be available to re-pair %s", selected.name)
         return SetupError(error_type=IntegrationSetupError.NOT_FOUND)
+
+    # Stop the existing connection supervisor before sending any pairing requests.
+    _suspended_device = active_devices.get(identifier)
+    if _suspended_device is not None:
+        await _suspended_device.suspend_for_pairing()
 
     # Never mutate the active device or persist a partially completed pairing.
     device = replace(selected, credentials=[], mac_address=atv.identifier or device_identifier)
@@ -698,12 +732,13 @@ async def _finish_airplay_pairing() -> RequestUserInput | RequestUserConfirmatio
 
     _pairing_apple_tv.add_credentials({AtvProtocol.AIRPLAY: pairing_result.credentials})
 
+    _LOG.info("AirPlay pairing succeeded; starting Companion pairing")
+    _setup_step = SetupSteps.PAIRING_COMPANION
     name = os.getenv("UC_CLIENT_NAME", socket.gethostname().split(".", 1)[0])
     pairing_pin = await _pairing_apple_tv.start_pairing(pyatv.const.Protocol.Companion, f"{name} Companion")
     if pairing_pin is None:
         return SetupError()
 
-    _setup_step = SetupSteps.PAIRING_COMPANION
     if pairing_pin == 0:
         _LOG.debug("Device provides PIN")
         return RequestUserInput(
@@ -788,6 +823,8 @@ async def _finish_pairing() -> SetupComplete | SetupError:
     else:
         devices.add_or_update(device)
 
+    # Release the guard without reconnecting with the old credentials: the update callback reconnects.
+    _release_suspended_device(reconnect=False)
     # The existing device is reconnected through the configuration update callback.
     _pairing_apple_tv = None
     _repairing = False
