@@ -7,6 +7,7 @@ Setup flow for Apple TV Remote integration.
 
 import asyncio
 import contextlib
+from dataclasses import replace
 from enum import IntEnum
 import logging
 import os
@@ -59,6 +60,7 @@ _manual_address: bool = False
 _discovered_atvs: list[pyatv.interface.BaseConfig] | None = None
 _pairing_apple_tv: tv.AppleTv | None = None
 _reconfigured_device: AtvDevice | None = None
+_repairing: bool = False
 
 
 def setup_data_schema() -> dict[str, Any]:
@@ -99,7 +101,38 @@ def setup_data_schema() -> dict[str, Any]:
     }
 
 
+async def _discard_pairing() -> None:
+    """Close temporary pairing resources without modifying the stored device."""
+    global _pairing_apple_tv
+    global _repairing
+    global _setup_step
+
+    pairing = _pairing_apple_tv
+    _pairing_apple_tv = None
+    _repairing = False
+    _setup_step = SetupSteps.INIT
+    if pairing is not None:
+        await pairing.disconnect()
+
+
 async def driver_setup_handler(msg: SetupDriver) -> SetupAction:
+    """Dispatch setup requests and clean up incomplete pairing attempts."""
+    if isinstance(msg, (DriverSetupRequest, AbortDriverSetup)):
+        await _discard_pairing()
+    try:
+        result = await _dispatch_setup(msg)
+    except asyncio.CancelledError:
+        await _discard_pairing()
+        raise
+    except Exception:  # noqa: BLE001
+        _LOG.error("Setup failed during %s", _setup_step.name)
+        result = SetupError()
+    if isinstance(result, SetupError):
+        await _discard_pairing()
+    return result
+
+
+async def _dispatch_setup(msg: SetupDriver) -> SetupAction:
     """
     Dispatch driver setup requests to corresponding handlers.
 
@@ -118,7 +151,7 @@ async def driver_setup_handler(msg: SetupDriver) -> SetupAction:
         return await _handle_driver_setup(msg)
 
     if isinstance(msg, UserDataResponse):
-        _LOG.debug("%s", msg)
+        _LOG.debug("Received setup input for %s", _setup_step.name)
         match _setup_step:
             case SetupSteps.WORKFLOW_MODE:
                 if msg.input_values.get("configuration_mode", "") == "normal":
@@ -151,7 +184,7 @@ async def driver_setup_handler(msg: SetupDriver) -> SetupAction:
                 return await _handle_backup_restore(msg)
             case _:
                 pass
-        _LOG.error("No or invalid user response was received: %s", msg)
+        _LOG.error("No or invalid user response for %s", _setup_step.name)
     elif isinstance(msg, UserConfirmationResponse):
         match _setup_step:
             case SetupSteps.PAIRING_AIRPLAY:
@@ -160,7 +193,7 @@ async def driver_setup_handler(msg: SetupDriver) -> SetupAction:
                 return await _handle_companion_pin_confirmation(msg)
             case _:
                 pass
-        _LOG.error("No or invalid user confirmation response was received: %s", msg)
+        _LOG.error("No or invalid user confirmation response for %s", _setup_step.name)
     elif isinstance(msg, AbortDriverSetup):
         _LOG.info("Setup was aborted with code: %s", msg.error)
         if _pairing_apple_tv is not None:
@@ -231,6 +264,15 @@ async def _handle_driver_setup(msg: DriverSetupRequest) -> RequestUserInput | Se
             )
             dropdown_actions.append(
                 {
+                    "id": "repair",
+                    "label": {
+                        "en": "Re-pair selected device (AirPlay and Companion)",
+                        "fr": "Réappairer l’appareil sélectionné (AirPlay et Companion)",
+                    },
+                },
+            )
+            dropdown_actions.append(
+                {
                     "id": "reset",
                     "label": _a("Reset configuration and reconfigure"),
                 },
@@ -271,7 +313,9 @@ async def _handle_driver_setup(msg: DriverSetupRequest) -> RequestUserInput | Se
     return __workflow_mode()
 
 
-async def _handle_configuration_mode(msg: UserDataResponse) -> RequestUserInput | SetupComplete | SetupError:
+async def _handle_configuration_mode(
+    msg: UserDataResponse,
+) -> RequestUserInput | RequestUserConfirmation | SetupComplete | SetupError:
     """
     Process user data response from the configuration mode screen.
 
@@ -303,6 +347,8 @@ async def _handle_configuration_mode(msg: UserDataResponse) -> RequestUserInput 
                 return SetupError(error_type=IntegrationSetupError.OTHER)
             devices.store()
             return SetupComplete()
+        case "repair":
+            return await _handle_repair(msg.input_values.get("choice", ""))
         case "configure":
             # Reconfigure device if the identifier has changed
             choice = msg.input_values["choice"]
@@ -382,6 +428,37 @@ async def _handle_configuration_mode(msg: UserDataResponse) -> RequestUserInput 
 
     _setup_step = SetupSteps.DISCOVER
     return __user_input_discovery()
+
+
+async def _handle_repair(identifier: str) -> RequestUserInput | RequestUserConfirmation | SetupError:
+    """Re-pair an existing Apple TV while preserving its stable entity identifier."""
+    global _pairing_apple_tv
+    global _repairing
+
+    selected = config.get_devices().get(identifier)
+    if selected is None:
+        return SetupError(error_type=IntegrationSetupError.NOT_FOUND)
+
+    device_identifier = selected.mac_address or selected.identifier
+    hosts = [selected.address] if selected.address else None
+    loop = asyncio.get_running_loop()
+    candidates = await discover.apple_tvs(loop, identifier=device_identifier, hosts=hosts)
+    matches = [atv for atv in candidates if device_identifier in atv.all_identifiers]
+    if len(matches) != 1:
+        _LOG.warning("Cannot uniquely discover Apple TV %s for re-pairing", selected.name)
+        return SetupError(error_type=IntegrationSetupError.NOT_FOUND)
+
+    atv = matches[0]
+    protocols = (pyatv.const.Protocol.AirPlay, pyatv.const.Protocol.Companion)
+    if any(atv.get_service(protocol) is None for protocol in protocols):
+        _LOG.warning("Both AirPlay and Companion must be available to re-pair %s", selected.name)
+        return SetupError(error_type=IntegrationSetupError.NOT_FOUND)
+
+    # Never mutate the active device or persist a partially completed pairing.
+    device = replace(selected, credentials=[], mac_address=atv.identifier or device_identifier)
+    _pairing_apple_tv = tv.AppleTv(device, loop=loop, pairing_atv=atv)
+    _repairing = True
+    return await _start_airplay_pairing()
 
 
 async def _handle_discovery(msg: UserDataResponse) -> RequestUserInput | SetupError:
@@ -499,7 +576,6 @@ async def _handle_device_choice(msg: UserDataResponse) -> RequestUserInput | Req
     :return: the setup action on how to continue.
     """
     global _pairing_apple_tv
-    global _setup_step
 
     choice = msg.input_values["choice"]
     global_volume = msg.input_values.get("global_volume", "true") == "true"
@@ -543,9 +619,17 @@ async def _handle_device_choice(msg: UserDataResponse) -> RequestUserInput | Req
         pairing_atv=atv,
     )
 
+    return await _start_airplay_pairing()
+
+
+async def _start_airplay_pairing() -> RequestUserInput | RequestUserConfirmation | SetupError:
+    """Start the shared AirPlay/Companion pairing flow."""
+    global _setup_step
+
+    if _pairing_apple_tv is None:
+        return SetupError()
+
     _LOG.debug("Pairing process begin")
-    # Hook up to signals
-    # TODO error conditions in start_pairing?
     name = os.getenv("UC_CLIENT_NAME", socket.gethostname().split(".", 1)[0])
     res = await _pairing_apple_tv.start_pairing(pyatv.const.Protocol.AirPlay, f"{name} Airplay")
     if res is None:
@@ -680,6 +764,8 @@ async def _handle_companion_pin_confirmation(msg: UserConfirmationResponse) -> S
 
 async def _finish_pairing() -> SetupComplete | SetupError:
     global _pairing_apple_tv
+    global _repairing
+    global _setup_step
 
     if _pairing_apple_tv is None:
         _LOG.error("Pairing Apple TV device no longer available after entering companion pin. Aborting setup")
@@ -690,28 +776,24 @@ async def _finish_pairing() -> SetupComplete | SetupError:
 
     if res is None or res.credentials is None:
         _pairing_apple_tv = None
-        _LOG.error("Error while registering Apple TV device %s", res)
+        _LOG.error("Error while registering Apple TV device")
         return SetupError()
 
-    _LOG.debug("Companion credentials : %s", res.credentials)
     _pairing_apple_tv.add_credentials({AtvProtocol.COMPANION: res.credentials})
+    device = _pairing_apple_tv.device_config
+    devices = config.get_devices()
 
-    device = AtvDevice(
-        identifier=_pairing_apple_tv.identifier,
-        name=_pairing_apple_tv.name,
-        credentials=_pairing_apple_tv.device_config.credentials,
-        address=_pairing_apple_tv.address,
-        mac_address=_pairing_apple_tv.identifier,
-        global_volume=_pairing_apple_tv.device_config.global_volume,
-        media_browsing=_pairing_apple_tv.device_config.media_browsing,
-        media_browsing_port=_pairing_apple_tv.device_config.media_browsing_port,
-        media_search_catalog=_pairing_apple_tv.device_config.media_search_catalog,
-    )
-    config.get_devices().add_or_update(device)  # triggers ATV instance creation
+    if _repairing:
+        if not devices.update(device):
+            _LOG.error("Could not save new pairing credentials for %s", device.name)
+            return SetupError()
+    else:
+        devices.add_or_update(device)
 
-    # ATV device connection will be triggered with subscribe_entities request
-
+    # The existing device is reconnected through the configuration update callback.
     _pairing_apple_tv = None
+    _repairing = False
+    _setup_step = SetupSteps.INIT
     await asyncio.sleep(1)
 
     _LOG.info("Setup successfully completed for %s", device.name)
@@ -775,11 +857,11 @@ async def _handle_backup_restore(msg: UserDataResponse) -> SetupComplete | Setup
     # pylint: disable=W0602
     _LOG.debug("Handle backup/restore")
     updated_config = msg.input_values["config"]
-    _LOG.info("Replacing configuration with : %s", updated_config)
+    _LOG.info("Replacing device configuration")
     devices = config.get_devices()
     res = devices.import_config(updated_config)
     if res == config.ConfigImportResult.ERROR:
-        _LOG.error("Setup error, unable to import updated configuration : %s", updated_config)
+        _LOG.error("Setup error, unable to import updated configuration")
         return SetupError(error_type=IntegrationSetupError.OTHER)
     if res == config.ConfigImportResult.WARNINGS:
         _LOG.error("Setup warning, configuration imported with warnings : %s", devices)

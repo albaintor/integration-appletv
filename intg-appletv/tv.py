@@ -642,7 +642,7 @@ class AppleTv(interface.AudioListener, interface.DeviceListener):
         if match is None:
             _LOG.debug("[%s] No scan result matched identifier %s", self.log_id, identifier)
         else:
-            _LOG.debug("[%s] Found matching AppleTV for identifier %s", self.log_id, identifier)
+            _LOG.debug("[%s] Found matching AppleTV for identifier %s at %s", self.log_id, identifier, match.address)
         return match
 
     def add_credentials(self, credentials: dict[AtvProtocol, str]) -> None:
@@ -961,6 +961,13 @@ class AppleTv(interface.AudioListener, interface.DeviceListener):
     async def disconnect(self) -> None:
         """Disconnect from ATV and wait for any in-flight connect task to stop."""
         _LOG.debug("[%s] Disconnecting from device", self.log_id)
+        pairing = self._pairing_process
+        self._pairing_process = None
+        if pairing is not None:
+            try:
+                await pairing.close()
+            except Exception:  # noqa: BLE001
+                _LOG.warning("[%s] Could not close pairing session", self.log_id)
         self._is_enabled = False
         await self._stop_polling()
 
