@@ -267,7 +267,7 @@ async def _handle_driver_setup(msg: DriverSetupRequest) -> RequestUserInput | Se
                     "id": "repair",
                     "label": {
                         "en": "Re-pair selected device (AirPlay and Companion)",
-                        "fr": "Réappairer l’appareil sélectionné (AirPlay et Companion)",
+                        "fr": "Réappairer l'appareil sélectionné (AirPlay et Companion)",
                     },
                 },
             )
@@ -369,8 +369,6 @@ async def _handle_configuration_mode(
                     continue
                 # List of detected AppleTVs : exclude already configured ones except the one the user selected
                 identifier = discovered_atv.identifier
-                if identifier is None:  # pyright: ignore[reportUnnecessaryComparison]
-                    continue
                 selected_ids = (selected_device.identifier, selected_device.mac_address)
                 if identifier not in selected_ids and devices.contains(identifier):
                     _LOG.info("Skipping device %s: already configured", identifier)
