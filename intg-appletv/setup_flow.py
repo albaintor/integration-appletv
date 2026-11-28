@@ -11,6 +11,7 @@ from dataclasses import replace
 from enum import IntEnum
 import logging
 import os
+from pathlib import Path
 import socket
 import traceback
 from typing import Any
@@ -150,7 +151,7 @@ async def driver_setup_handler(msg: SetupDriver) -> SetupAction:
             _setup_step.name,
             type(err).__name__,
             type(cause).__name__,
-            os.path.basename(location.filename) if location else "?",
+            Path(location.filename).name if location else "?",
             location.lineno if location else 0,
             location.name if location else "?",
         )
