@@ -13,6 +13,7 @@ import os
 import sys
 from typing import Any, cast
 
+from pyatv.auth.hap_srp import SRPAuthHandler
 from pyatv.core.facade import FacadeAppleTV
 from pyatv.protocols.airplay.ap2_session import AP2Session
 import pyatv.protocols.airplay.auth as airplay_auth
@@ -461,8 +462,14 @@ async def main() -> None:
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--self-test"]:
-        _LOOP.close()
-        sys.stdout.write(f"Apple TV driver imports OK (Python {sys.version.split()[0]})\n")
+        try:
+            # Exercise the actual crypto dependency in the frozen ARM64 binary, not just imports.
+            srp = SRPAuthHandler()
+            srp.initialize()
+            srp.step1("0123")
+            sys.stdout.write(f"Apple TV driver imports and SRP initialization OK (Python {sys.version.split()[0]})\n")
+        finally:
+            _LOOP.close()
         sys.exit(0)
     _LOOP.run_until_complete(main())
     _LOOP.run_forever()

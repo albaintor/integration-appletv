@@ -11,6 +11,11 @@ _Changes in the next release_
 
 ---
 
+## v1.25.3 - 2026-11-28
+### Fixed
+- Pin srptools to 1.0.1: pyatv 0.18.0 is incompatible with the changed SRP session API in 2.0.0 (upstream #2934 and #2940), breaking HAP pairing.
+- Exercise real SRP client/server cryptography in unit tests and initialize SRP in the frozen ARM64 driver self-test before release.
+
 ## v1.25.2 - 2026-11-28
 ### Fixed
 - Preserve leading zeros in AirPlay and Companion PIN entry by using text fields, validating input, and allowing re-entry of malformed PINs without restarting pairing.

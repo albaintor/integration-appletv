@@ -1,4 +1,7 @@
 pyatv==0.18.0
+# pyatv 0.18.0 uses the SRP 1.x session API (upstream issues #2934 and #2940).
+# Remove this pin when upstream SRP 2.x support is released and validated.
+srptools==1.0.1
 pyee~=13.0.1
 aiohttp~=3.14.1
 typing_extensions>=4.16.0
