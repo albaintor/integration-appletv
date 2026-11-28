@@ -459,5 +459,9 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--self-test"]:
+        _LOOP.close()
+        sys.stdout.write(f"Apple TV driver imports OK (Python {sys.version.split()[0]})\n")
+        sys.exit(0)
     _LOOP.run_until_complete(main())
     _LOOP.run_forever()

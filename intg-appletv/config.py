@@ -261,9 +261,7 @@ class Devices:
         # pylint: disable = W0718
         except Exception as ex:  # noqa: BLE001
             result = ConfigImportResult.ERROR
-            _LOG.error(
-                "Cannot import updated configuration; keeping existing configuration (%s)", type(ex).__name__
-            )
+            _LOG.error("Cannot import updated configuration; keeping existing configuration (%s)", type(ex).__name__)
             try:
                 # Restore current configuration
                 self._config = config_backup
