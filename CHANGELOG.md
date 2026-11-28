@@ -11,6 +11,11 @@ _Changes in the next release_
 
 ---
 
+## v1.25.2 - 2026-11-28
+### Fixed
+- Preserve leading zeros in AirPlay and Companion PIN entry by using text fields, validating input, and allowing re-entry of malformed PINs without restarting pairing.
+- Retain compatibility with clients that omit leading zeros: pyatv normalizes the submitted PIN to four digits.
+
 ## v1.25.1 - 2026-11-28
 ### Fixed
 - Suspend the live device connection and prevent automatic reconnects while re-pairing AirPlay and Companion; resume on failure or cancellation.

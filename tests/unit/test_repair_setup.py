@@ -6,6 +6,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 from pyatv.const import Protocol
+from pyatv.protocols.airplay.pairing import AirPlayPairingHandler
+from pyatv.protocols.companion.pairing import CompanionPairingHandler
 import pytest
 from ucapi import RequestUserInput, SetupComplete, SetupError, UserDataResponse
 
@@ -170,3 +172,45 @@ async def test_airplay_failure_resumes_live_device(configured_device, monkeypatc
     assert devices.get(original.identifier) == original
     update.assert_not_called()
     airplay.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("airplay_pin", "companion_pin"), [("0123", "0042"), ("123", "42"), ("0000", "0001")])
+async def test_repair_preserves_four_digit_pins(configured_device, airplay_pin, companion_pin):
+    """Exercise the actual pyatv PIN normalization for both protocols."""
+    _, original, _, airplay, companion, _ = configured_device
+    airplay_state = SimpleNamespace(pin_code=None)
+    companion_state = SimpleNamespace(pin_code=None)
+    airplay.pin.side_effect = lambda pin: AirPlayPairingHandler.pin(airplay_state, pin)
+    companion.pin.side_effect = lambda pin: CompanionPairingHandler.pin(companion_state, pin)
+    assert isinstance(await setup_flow._handle_repair(original.identifier), RequestUserInput)  # noqa: SLF001
+    assert isinstance(
+        await setup_flow.driver_setup_handler(UserDataResponse({"pin_airplay": airplay_pin})), RequestUserInput
+    )
+    assert airplay_state.pin_code == airplay_pin.zfill(4)
+    assert isinstance(
+        await setup_flow.driver_setup_handler(UserDataResponse({"pin_companion": companion_pin})), SetupComplete
+    )
+    assert companion_state.pin_code == companion_pin.zfill(4)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalid_pin", ["", "12ab", "12345", "-1", "１２３４"])
+async def test_invalid_pin_can_be_reentered(configured_device, invalid_pin):
+    """Malformed input must not consume the active pairing session."""
+    _, original, _, airplay, companion, _ = configured_device
+    await setup_flow._handle_repair(original.identifier)  # noqa: SLF001
+    assert isinstance(
+        await setup_flow.driver_setup_handler(UserDataResponse({"pin_airplay": invalid_pin})), RequestUserInput
+    )
+    airplay.pin.assert_not_called()
+    airplay.finish.assert_not_awaited()
+    await setup_flow.driver_setup_handler(UserDataResponse({"pin_airplay": "0123"}))
+    assert isinstance(
+        await setup_flow.driver_setup_handler(UserDataResponse({"pin_companion": invalid_pin})), RequestUserInput
+    )
+    companion.pin.assert_not_called()
+    companion.finish.assert_not_awaited()
+    assert isinstance(
+        await setup_flow.driver_setup_handler(UserDataResponse({"pin_companion": "0042"})), SetupComplete
+    )

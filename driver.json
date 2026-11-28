@@ -1,6 +1,6 @@
 {
 	"driver_id": "appletv",
-	"version": "1.25.1",
+	"version": "1.25.2",
 	"min_core_api": "0.7.1",
 	"name": { "en": "Apple TV" },
 	"icon": "uc:integration",

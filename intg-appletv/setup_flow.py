@@ -655,6 +655,27 @@ async def _handle_device_choice(msg: UserDataResponse) -> RequestUserInput | Req
     return await _start_airplay_pairing()
 
 
+def _request_pairing_pin(protocol: pyatv.const.Protocol) -> RequestUserInput:
+    """Use a text field so the Remote preserves leading zeros in a four-digit PIN."""
+    if protocol == pyatv.const.Protocol.AirPlay:
+        title = _a("Please enter the shown AirPlay-Code on your Apple TV")
+        field_id = "pin_airplay"
+        label = _a("Apple TV AirPlay-Code")
+    else:
+        title = _a("Please enter the shown PIN on your Apple TV")
+        field_id = "pin_companion"
+        label = _a("Apple TV PIN")
+    return RequestUserInput(title, [{"field": {"text": {"value": ""}}, "id": field_id, "label": label}])
+
+
+def _parse_pairing_pin(value: str) -> int | None:
+    """Validate decimal digits; pyatv restores any omitted leading zeros with zfill(4)."""
+    value = value.strip()
+    if not 1 <= len(value) <= 4 or not value.isascii() or not value.isdecimal():
+        return None
+    return int(value)
+
+
 async def _start_airplay_pairing() -> RequestUserInput | RequestUserConfirmation | SetupError:
     """Start the shared AirPlay/Companion pairing flow."""
     global _setup_step
@@ -671,16 +692,7 @@ async def _start_airplay_pairing() -> RequestUserInput | RequestUserConfirmation
     if res == 0:
         _LOG.debug("Device provides AirPlay-Code")
         _setup_step = SetupSteps.PAIRING_AIRPLAY
-        return RequestUserInput(
-            _a("Please enter the shown AirPlay-Code on your Apple TV"),
-            [
-                {
-                    "field": {"number": {"max": 9999, "min": 0, "value": 0000}},
-                    "id": "pin_airplay",
-                    "label": _a("Apple TV AirPlay-Code"),
-                }
-            ],
-        )
+        return _request_pairing_pin(pyatv.const.Protocol.AirPlay)
 
     _LOG.debug("We provide AirPlay-Code")
     _setup_step = SetupSteps.PAIRING_AIRPLAY
@@ -705,7 +717,11 @@ async def _handle_user_data_airplay_pin(
         _LOG.error("Pairing Apple TV device no longer available after entering AirPlay pin. Aborting setup")
         return SetupError()
 
-    await _pairing_apple_tv.enter_pin(int(msg.input_values["pin_airplay"]))
+    pin = _parse_pairing_pin(msg.input_values["pin_airplay"])
+    if pin is None:
+        _LOG.warning("Invalid AirPlay PIN format; requesting it again")
+        return _request_pairing_pin(pyatv.const.Protocol.AirPlay)
+    await _pairing_apple_tv.enter_pin(pin)
     return await _finish_airplay_pairing()
 
 
@@ -742,16 +758,7 @@ async def _finish_airplay_pairing() -> RequestUserInput | RequestUserConfirmatio
 
     if pairing_pin == 0:
         _LOG.debug("Device provides PIN")
-        return RequestUserInput(
-            _a("Please enter the shown PIN on your Apple TV"),
-            [
-                {
-                    "field": {"number": {"max": 9999, "min": 0, "value": 0000}},
-                    "id": "pin_companion",
-                    "label": _a("Apple TV PIN"),
-                }
-            ],
-        )
+        return _request_pairing_pin(pyatv.const.Protocol.Companion)
 
     _LOG.debug("We provide companion PIN")
     return RequestUserConfirmation(
@@ -759,7 +766,7 @@ async def _finish_airplay_pairing() -> RequestUserInput | RequestUserConfirmatio
     )
 
 
-async def _handle_user_data_companion_pin(msg: UserDataResponse) -> SetupComplete | SetupError:
+async def _handle_user_data_companion_pin(msg: UserDataResponse) -> RequestUserInput | SetupComplete | SetupError:
     """
     Process user data companion pairing pin response in a setup process.
 
@@ -774,7 +781,11 @@ async def _handle_user_data_companion_pin(msg: UserDataResponse) -> SetupComplet
         _LOG.error("Pairing Apple TV device no longer available after entering companion pin. Aborting setup")
         return SetupError()
 
-    await _pairing_apple_tv.enter_pin(int(msg.input_values["pin_companion"]))
+    pin = _parse_pairing_pin(msg.input_values["pin_companion"])
+    if pin is None:
+        _LOG.warning("Invalid Companion PIN format; requesting it again")
+        return _request_pairing_pin(pyatv.const.Protocol.Companion)
+    await _pairing_apple_tv.enter_pin(pin)
 
     return await _finish_pairing()
 

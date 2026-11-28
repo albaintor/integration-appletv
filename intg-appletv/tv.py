@@ -280,7 +280,7 @@ PLAYING_STATE_CACHE: dict[str, int] = {}
 class AppleTv(interface.AudioListener, interface.DeviceListener):
     """Representing an Apple TV Device."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0915 - initialize the device and connection state in one place
         self,
         device: AtvDevice,
         loop: AbstractEventLoop | None = None,
@@ -291,8 +291,8 @@ class AppleTv(interface.AudioListener, interface.DeviceListener):
         self._loop: AbstractEventLoop = loop or asyncio.get_running_loop()
         self.events = AsyncIOEventEmitter(self._loop)
         self._is_enabled: bool = False
-        self._pairing_suspended = False
         """Determine if the ATV connection should be kept alive."""
+        self._pairing_suspended = False
         self._auth_failed: bool = False
         """Set when connecting fails with an authentication error; stops reconnect attempts until re-paired."""
         self._atv: pyatv.interface.AppleTV | None = None
