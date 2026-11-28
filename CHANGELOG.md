@@ -22,6 +22,7 @@ _Changes in the next release_
 ### Changed
 - Build self-contained ARM64 packages natively with portable Python 3.14 and PyInstaller, without the Unfolded Circle Docker builder.
 - Verify the ELF architecture, glibc 2.31 baseline and frozen driver imports before publishing; run tests and static checks with Python 3.14.
+- Resolve ARM64 dependency wheels against the Remote glibc 2.31 baseline rather than the Ubuntu host, including the cryptography Rust extension.
 
 ## v1.24.0 - 2026-11-17
 ### Fixed

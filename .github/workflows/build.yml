@@ -73,7 +73,10 @@ jobs:
           test "$(uname -m)" = aarch64
           uv python install "$PYTHON_VER"
           uv venv --managed-python --python "$PYTHON_VER" .venv
-          uv pip install --python .venv/bin/python -r requirements.txt -r build-requirements.txt
+          # Resolve native wheels for the Remote ABI, not the Ubuntu runner's newer glibc.
+          uv pip install --python .venv/bin/python --python-platform aarch64-manylinux_2_31 \
+            --only-binary cryptography -r requirements.txt -r build-requirements.txt
+          .venv/bin/python -c 'import importlib.metadata as m; print(m.distribution("cryptography").read_text("WHEEL"))'
           .venv/bin/python -VV
 
       - name: Build with native ARM64 PyInstaller

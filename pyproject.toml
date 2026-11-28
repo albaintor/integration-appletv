@@ -1,6 +1,8 @@
 [tool.ruff]
 line-length = 120
-target-version = "py314"
+# Preserve the existing source-language baseline; CI and Pyright run against Python 3.14.
+# This avoids unrelated annotation/import rewrites and retains Python 3.11 source compatibility.
+target-version = "py311"
 src = ["intg-appletv", "tests"]
 extend-exclude = ["build", "dist"]
 
